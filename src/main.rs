@@ -16,19 +16,28 @@ fn main() {
             exit_code = 1;
         }
     } else {
-        // Process each file
+        // Process each argument (file or stdin)
         for arg in args {
-            match File::open(&arg) {
-                Ok(file) => {
-                    let mut reader = BufReader::new(file);
-                    if let Err(e) = copy_stream(&mut reader, &mut stdout) {
+            if arg == "-" {
+                // Special case: read from stdin
+                if let Err(e) = copy_stream(&mut io::stdin(), &mut stdout) {
+                    eprintln!("Error reading from stdin: {}", e);
+                    exit_code = 1;
+                }
+            } else {
+                // Try to open as a file
+                match File::open(&arg) {
+                    Ok(file) => {
+                        let mut reader = BufReader::new(file);
+                        if let Err(e) = copy_stream(&mut reader, &mut stdout) {
+                            eprintln!("{}: {}", arg, e);
+                            exit_code = 1;
+                        }
+                    }
+                    Err(e) => {
                         eprintln!("{}: {}", arg, e);
                         exit_code = 1;
                     }
-                }
-                Err(e) => {
-                    eprintln!("{}: {}", arg, e);
-                    exit_code = 1;
                 }
             }
         }
