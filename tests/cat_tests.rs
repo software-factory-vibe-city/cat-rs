@@ -1,0 +1,172 @@
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+// Get the path to the cat-rs binary
+fn get_binary_path() -> PathBuf {
+    // First check for debug build
+    let debug_path = PathBuf::from("target/debug/cat-rs");
+    if debug_path.exists() {
+        return debug_path;
+    }
+    // Then check for release build
+    let release_path = PathBuf::from("target/release/cat-rs");
+    if release_path.exists() {
+        return release_path;
+    }
+    // Fallback to cargo run (this will compile if needed)
+    panic!("Could not find cat-rs binary. Run cargo build first.");
+}
+
+// Simple unique ID generator
+fn generate_unique_id() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let duration = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    // Combine seconds and nanoseconds to make it more unique
+    (duration.as_secs() * 1_000_000_000) + (duration.subsec_nanos() as u64)
+}
+
+// Helper function to create a temporary text file with unique name
+fn create_temp_file(name: &str, content: &str) -> PathBuf {
+    let temp_dir = std::env::temp_dir();
+    let unique_name = format!("{}_{}", name, generate_unique_id());
+    let file_path = temp_dir.join(unique_name);
+    fs::write(&file_path, content).expect("Failed to create temp file");
+    file_path
+}
+
+// Helper function to create a temporary binary file with unique name
+fn create_temp_binary_file(name: &str, content: &[u8]) -> PathBuf {
+    let temp_dir = std::env::temp_dir();
+    let unique_name = format!("{}_{}", name, generate_unique_id());
+    let file_path = temp_dir.join(unique_name);
+    fs::write(&file_path, content).expect("Failed to create temp binary file");
+    file_path
+}
+
+#[test]
+fn test_read_single_file() {
+    // Create a temporary test file
+    let test_content = "Hello, World!\nThis is a test file.\n";
+    let test_file = create_temp_file("test_single", test_content);
+
+    // Run cat-rs with the file
+    let binary = get_binary_path();
+    let output = Command::new(&binary)
+        .arg(&test_file)
+        .output()
+        .expect("Failed to execute cat-rs");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Hello, World!"),
+        "Output should contain file content"
+    );
+    assert!(
+        stdout.contains("This is a test file."),
+        "Output should contain file content"
+    );
+
+    // Cleanup
+    fs::remove_file(&test_file).ok();
+}
+
+#[test]
+fn test_read_multiple_files() {
+    let content1 = "File 1 content\n";
+    let content2 = "File 2 content\n";
+
+    let file1 = create_temp_file("multi1", content1);
+    let file2 = create_temp_file("multi2", content2);
+
+    let binary = get_binary_path();
+    let output = Command::new(&binary)
+        .arg(&file1)
+        .arg(&file2)
+        .output()
+        .expect("Failed to execute cat-rs");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("File 1 content"));
+    assert!(stdout.contains("File 2 content"));
+
+    fs::remove_file(&file1).ok();
+    fs::remove_file(&file2).ok();
+}
+
+#[test]
+fn test_read_from_stdin() {
+    // Run cat-rs with no arguments (should read from stdin)
+    let binary = get_binary_path();
+    let mut child = Command::new(&binary)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("Failed to spawn cat-rs");
+
+    // Write to stdin
+    let stdin = child.stdin.as_mut().expect("Failed to open stdin");
+    stdin.write_all(b"Hello from stdin\n").ok();
+    let _ = stdin; // Close stdin to signal EOF
+
+    let output = child.wait_with_output().expect("Failed to wait for child");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert!(
+        stdout.contains("Hello from stdin"),
+        "Should read from stdin"
+    );
+}
+
+#[test]
+fn test_binary_data_with_null_bytes() {
+    // Create a file with binary data including null bytes
+    let binary_content: Vec<u8> = vec![0x00, 0x01, 0x02, 0x00, 0xFF, 0xFE, 0x00];
+    let test_file = create_temp_binary_file("binary_test", &binary_content);
+
+    let binary = get_binary_path();
+    let output = Command::new(&binary)
+        .arg(&test_file)
+        .output()
+        .expect("Failed to execute cat-rs");
+
+    // Compare raw bytes (not UTF-8 string)
+    assert_eq!(
+        output.stdout, binary_content,
+        "Binary data should be copied exactly"
+    );
+
+    fs::remove_file(&test_file).ok();
+}
+
+#[test]
+fn test_empty_file() {
+    let test_file = create_temp_file("empty", "");
+
+    let binary = get_binary_path();
+    let output = Command::new(&binary)
+        .arg(&test_file)
+        .output()
+        .expect("Failed to execute cat-rs");
+
+    // Empty file should produce empty output
+    assert!(
+        output.stdout.is_empty(),
+        "Empty file should produce empty output"
+    );
+
+    fs::remove_file(&test_file).ok();
+}
+
+#[test]
+fn test_nonexistent_file() {
+    let binary = get_binary_path();
+    let output = Command::new(&binary)
+        .arg("/nonexistent/file/path.txt")
+        .output()
+        .expect("Failed to execute cat-rs");
+
+    // Should fail with non-zero exit code
+    assert!(!output.status.success(), "Should fail for nonexistent file");
+}
