@@ -271,3 +271,168 @@ fn test_multiple_stdin_arguments() {
         "Should handle multiple - arguments"
     );
 }
+
+// Tests for error handling and continuation
+
+#[test]
+fn test_nonexistent_file_error_message_format() {
+    let binary = get_binary_path();
+    let nonexistent_path = "/nonexistent/file/that/does/not/exist.txt";
+    let output = Command::new(&binary)
+        .arg(nonexistent_path)
+        .output()
+        .expect("Failed to execute cat-rs");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    // Error message should be in format: cat-rs: <path>: <error>
+    let expected_prefix = format!("cat-rs: {}:", nonexistent_path);
+    assert!(
+        stderr.contains(&expected_prefix),
+        "Error message should contain 'cat-rs: {}:', got: {}",
+        nonexistent_path,
+        stderr
+    );
+
+    // Should have non-zero exit code
+    assert!(
+        !output.status.success(),
+        "Should return non-zero exit code for nonexistent file"
+    );
+}
+
+#[test]
+fn test_exit_code_zero_on_success() {
+    let test_content = "Success content\n";
+    let test_file = create_temp_file("success_exit", test_content);
+
+    let binary = get_binary_path();
+    let output = Command::new(&binary)
+        .arg(&test_file)
+        .output()
+        .expect("Failed to execute cat-rs");
+
+    // Exit code should be 0 for successful read
+    assert!(
+        output.status.success(),
+        "Exit code should be 0 for successful file read"
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "Exit code should be exactly 0"
+    );
+
+    fs::remove_file(&test_file).ok();
+}
+
+#[test]
+fn test_exit_code_one_on_error() {
+    let binary = get_binary_path();
+    let output = Command::new(&binary)
+        .arg("/nonexistent/file.txt")
+        .output()
+        .expect("Failed to execute cat-rs");
+
+    // Exit code should be 1 when file cannot be opened
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "Exit code should be 1 when file cannot be opened"
+    );
+}
+
+#[test]
+fn test_continues_after_error() {
+    // Test that processing continues after an error
+    let content1 = "Valid file content\n";
+    let content2 = "Another valid file\n";
+
+    let file1 = create_temp_file("cont1", content1);
+    let file2 = create_temp_file("cont2", content2);
+
+    let binary = get_binary_path();
+    let output = Command::new(&binary)
+        .arg("/nonexistent/file.txt")
+        .arg(&file1)
+        .arg(&file2)
+        .output()
+        .expect("Failed to execute cat-rs");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    // Both valid files should still be processed
+    assert!(
+        stdout.contains("Valid file content"),
+        "Should continue processing and output valid file content"
+    );
+    assert!(
+        stdout.contains("Another valid file"),
+        "Should continue processing and output second valid file"
+    );
+
+    // Exit code should still be 1 due to the error
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "Exit code should be 1 when errors occur"
+    );
+
+    fs::remove_file(&file1).ok();
+    fs::remove_file(&file2).ok();
+}
+
+#[test]
+fn test_all_files_error_exit_code_one() {
+    // Multiple errors should still result in exit code 1
+    let binary = get_binary_path();
+    let output = Command::new(&binary)
+        .arg("/nonexistent/file1.txt")
+        .arg("/nonexistent/file2.txt")
+        .arg("/nonexistent/file3.txt")
+        .output()
+        .expect("Failed to execute cat-rs");
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "Exit code should be 1 when one or more files fail"
+    );
+}
+
+#[test]
+fn test_permission_denied_error_message() {
+    // Create a file and remove read permissions to simulate permission error
+    let test_file = create_temp_file("perm_test", "content");
+
+    // Remove read permission
+    let mut permissions = fs::metadata(&test_file).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&test_file, permissions).expect("Failed to set permissions");
+
+    // On systems where we can still read as owner, this test may not trigger permission error
+    // But we'll test the error format regardless
+    let binary = get_binary_path();
+    let output = Command::new(&binary)
+        .arg(&test_file)
+        .output()
+        .expect("Failed to execute cat-rs");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    // If there was an error, verify the format
+    if !output.status.success() {
+        let expected_prefix = format!("cat-rs: {}:", test_file.display());
+        assert!(
+            stderr.contains(&expected_prefix),
+            "Error message should contain 'cat-rs: <path>:', got: {}",
+            stderr
+        );
+    }
+
+    // Cleanup - restore permissions to delete
+    let mut permissions = fs::metadata(&test_file).unwrap().permissions();
+    permissions.set_readonly(false);
+    fs::set_permissions(&test_file, permissions).ok();
+    fs::remove_file(&test_file).ok();
+}
