@@ -1,6 +1,12 @@
 [package]
-name = "rust-base"
+name = "cat-rs"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
+description = "A Rust implementation of the cat command"
+authors = ["Cat Rust Team"]
+
+[[bin]]
+name = "cat-rs"
+path = "src/main.rs"
 
 [dependencies]
