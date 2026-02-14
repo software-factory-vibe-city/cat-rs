@@ -184,6 +184,7 @@ fn process_file(
         && !args.show_ends
         && !args.show_tabs
         && !args.squeeze_blank
+        && !args.show_nonprinting
     {
         // Use original io::copy for binary safety
         if path == "-" {
@@ -229,12 +230,78 @@ fn process_file(
     Ok(())
 }
 
+/// Convert a byte to its caret notation representation for -v flag
+/// Does NOT convert TAB (0x09) and LF (0x0a) - those are handled by -T
+fn byte_to_caret_notation(byte: u8) -> String {
+    match byte {
+        // Control characters 0x00-0x1f -> ^@ to ^_
+        0x00..=0x1f => {
+            let control_char = (byte + b'@') as char;
+            format!("^{}", control_char)
+        }
+        // DEL (0x7f) -> ^?
+        0x7f => "^?".to_string(),
+        // High bytes 0x80-0xff -> M-@ to M-^_ (or M-^? for 0xff)
+        0x80..=0xff => {
+            let adjusted = byte - 128;
+            if adjusted == 0x7f {
+                "M-^?".to_string()
+            } else if adjusted < 0x20 {
+                // M-^@ to M-^_
+                let control_char = (adjusted + b'@') as char;
+                format!("M-^{}", control_char)
+            } else {
+                // M-A to M-~
+                let high_char = (adjusted - 0x20 + b' ') as char;
+                format!("M-{}", high_char)
+            }
+        }
+        // Printable ASCII (0x20-0x7e) - should not reach here for caret notation
+        // but we include it to satisfy the compiler
+        0x20..=0x7e => (byte as char).to_string(),
+    }
+}
+
+/// Process a single byte with -v, -T, -E flags
+fn process_byte_with_flags(byte: u8, args: &Args) -> String {
+    // Handle -T for tabs
+    if byte == b'\t' && args.show_tabs {
+        return "^I".to_string();
+    }
+
+    // Handle -v for non-printing characters (but not TAB and LF unless -T is used)
+    if args.show_nonprinting {
+        // TAB and LF are NOT converted by -v alone (they're only affected by -T)
+        // But we still process them if -T is NOT set
+        if byte == b'\t' || byte == b'\n' {
+            // With -v alone, these pass through unchanged
+            // With -v -T, TAB is handled above, LF is still not converted
+            return (byte as char).to_string();
+        }
+        // Other non-printing characters use caret notation
+        if byte < 0x20 || byte == 0x7f || byte > 0x7f {
+            return byte_to_caret_notation(byte);
+        }
+    }
+
+    // Default: return as-is
+    (byte as char).to_string()
+}
+
 /// Output content from reader with line numbering and other options
+/// Uses byte-level processing to support -v flag with binary data
 fn output_with_options<R: BufRead>(
     reader: &mut R,
     args: &Args,
     writer: &mut dyn Write,
 ) -> io::Result<()> {
+    // If we need to handle non-printing characters (-v flag), use byte-level processing
+    // to properly handle binary data
+    if args.show_nonprinting {
+        return output_with_options_byte_level(reader, args, writer);
+    }
+
+    // For other cases, use line-based processing (original behavior)
     let mut line = String::new();
     let mut line_number: u32 = 0;
     let mut prev_blank = false;
@@ -274,28 +341,164 @@ fn output_with_options<R: BufRead>(
                         line.clone()
                     };
 
-                    // Apply show_ends
-                    let final_line = if args.show_ends {
-                        line_to_print.replace('\n', "$\n")
-                    } else {
-                        line_to_print
-                    };
+                    // Apply transformations byte-by-byte for proper -v support
+                    let mut final_line = String::new();
 
-                    // Apply show_tabs
-                    let final_line = if args.show_tabs {
-                        final_line.replace('\t', "^I")
-                    } else {
-                        final_line
-                    };
+                    // If show_ends is set, we need to add $ before each newline
+                    // We process this specially since we need to handle the newline itself
+                    let line_bytes = line_to_print.as_bytes();
 
-                    // For show_nonprinting, we'd need more complex handling
-                    // but for now, just pass through
+                    for &byte in line_bytes {
+                        // Handle -E: add $ before each newline
+                        if args.show_ends && byte == b'\n' {
+                            final_line.push('$');
+                        }
+
+                        // Process the byte with -v and -T flags
+                        final_line.push_str(&process_byte_with_flags(byte, args));
+                    }
+
                     writer.write_all(final_line.as_bytes())?;
                 }
 
                 prev_blank = is_blank;
             }
             Err(e) => return Err(e),
+        }
+    }
+
+    Ok(())
+}
+
+/// Byte-level output processing for -v flag (handles binary data)
+fn output_with_options_byte_level<R: BufRead>(
+    reader: &mut R,
+    args: &Args,
+    writer: &mut dyn Write,
+) -> io::Result<()> {
+    let mut line_number: u32 = 0;
+    let mut prev_blank = false;
+    let mut buffer = [0u8; 8192];
+    let mut line = Vec::new();
+
+    loop {
+        // Read a chunk of data
+        let bytes_read = reader.read(&mut buffer)?;
+        if bytes_read == 0 {
+            break;
+        }
+
+        for &byte in &buffer[..bytes_read] {
+            line.push(byte);
+
+            // Process line by line (on newline)
+            if byte == b'\n' {
+                let is_blank = line.iter().all(|&b| b == b'\n' || b == b'\r');
+                let should_squeeze = args.squeeze_blank && is_blank && prev_blank;
+
+                if !should_squeeze {
+                    // Determine line number
+                    let should_number = if args.number_nonblank {
+                        !is_blank
+                    } else {
+                        args.number
+                    };
+
+                    if should_number {
+                        line_number += 1;
+                    }
+
+                    // Build output for this line
+                    let line_output = if args.number_nonblank {
+                        if is_blank {
+                            line.clone()
+                        } else {
+                            let prefix = format!("{:6}\t", line_number);
+                            prefix
+                                .into_bytes()
+                                .into_iter()
+                                .chain(line.clone())
+                                .collect()
+                        }
+                    } else if args.number {
+                        let prefix = format!("{:6}\t", line_number);
+                        prefix
+                            .into_bytes()
+                            .into_iter()
+                            .chain(line.clone())
+                            .collect()
+                    } else {
+                        line.clone()
+                    };
+
+                    // Apply transformations
+                    let mut final_line = Vec::new();
+                    for &b in &line_output {
+                        // Handle -E: add $ before each newline
+                        if args.show_ends && b == b'\n' {
+                            final_line.push(b'$');
+                        }
+
+                        // Process the byte with -v and -T flags
+                        final_line.extend(process_byte_with_flags(b, args).into_bytes());
+                    }
+
+                    writer.write_all(&final_line)?;
+                }
+
+                prev_blank = is_blank;
+                line.clear();
+            }
+        }
+    }
+
+    // Handle any remaining data without newline at end of file
+    if !line.is_empty() {
+        let is_blank = line.iter().all(|&b| b == b'\n' || b == b'\r');
+        let should_squeeze = args.squeeze_blank && is_blank && prev_blank;
+
+        if !should_squeeze {
+            let should_number = if args.number_nonblank {
+                !is_blank
+            } else {
+                args.number
+            };
+
+            if should_number {
+                line_number += 1;
+            }
+
+            let line_output = if args.number_nonblank {
+                if is_blank {
+                    line.clone()
+                } else {
+                    let prefix = format!("{:6}\t", line_number);
+                    prefix
+                        .into_bytes()
+                        .into_iter()
+                        .chain(line.clone())
+                        .collect()
+                }
+            } else if args.number {
+                let prefix = format!("{:6}\t", line_number);
+                prefix
+                    .into_bytes()
+                    .into_iter()
+                    .chain(line.clone())
+                    .collect()
+            } else {
+                line.clone()
+            };
+
+            let mut final_line = Vec::new();
+            for &b in &line_output {
+                if args.show_ends && b == b'\n' {
+                    final_line.push(b'$');
+                }
+                final_line.extend(process_byte_with_flags(b, args).into_bytes());
+            }
+
+            writer.write_all(&final_line)?;
         }
     }
 
