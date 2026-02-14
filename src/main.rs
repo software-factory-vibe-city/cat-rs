@@ -248,7 +248,19 @@ fn output_with_options<R: BufRead>(
                 let should_squeeze = args.squeeze_blank && is_blank && prev_blank;
 
                 if !should_squeeze {
-                    line_number += 1;
+                    // Determine line number based on flags
+                    // When number_nonblank (-b) is set, only count non-blank lines
+                    // When number (-n) is set, count all lines
+                    // When both are set, number_nonblank takes precedence
+                    let should_number = if args.number_nonblank {
+                        !is_blank
+                    } else {
+                        args.number
+                    };
+
+                    if should_number {
+                        line_number += 1;
+                    }
 
                     let line_to_print = if args.number_nonblank {
                         if is_blank {
