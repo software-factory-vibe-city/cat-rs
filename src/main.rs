@@ -30,12 +30,12 @@ fn main() {
                     Ok(file) => {
                         let mut reader = BufReader::new(file);
                         if let Err(e) = copy_stream(&mut reader, &mut stdout) {
-                            eprintln!("{}: {}", arg, e);
+                            eprintln!("cat-rs: {}: {}", arg, e);
                             exit_code = 1;
                         }
                     }
                     Err(e) => {
-                        eprintln!("{}: {}", arg, e);
+                        eprintln!("cat-rs: {}: {}", arg, e);
                         exit_code = 1;
                     }
                 }
