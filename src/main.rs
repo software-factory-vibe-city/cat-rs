@@ -1,161 +1,23 @@
-use std::env;
+mod config;
+
+use config::{Args, ConfigError};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::process;
 
-/// Command-line arguments structure
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-struct Args {
-    /// Number all lines
-    number: bool,
-    /// Number non-blank lines
-    number_nonblank: bool,
-    /// Show ends (with $)
-    show_ends: bool,
-    /// Show tabs
-    show_tabs: bool,
-    /// Show non-printing characters
-    #[allow(dead_code)]
-    show_nonprinting: bool,
-    /// Squeeze multiple blank lines into one
-    squeeze_blank: bool,
-    /// File arguments
-    files: Vec<String>,
-}
-
-/// Parse command-line arguments
-fn parse_args() -> Result<Args, String> {
-    let args: Vec<String> = env::args().collect();
-
-    let mut number = false;
-    let mut number_nonblank = false;
-    let mut show_ends = false;
-    let mut show_tabs = false;
-    let mut show_nonprinting = false;
-    let mut squeeze_blank = false;
-    let mut files: Vec<String> = Vec::new();
-
-    let mut i = 1; // Skip program name
-    while i < args.len() {
-        let arg = &args[i];
-
-        // Check for help flags
-        if *arg == "--help" || *arg == "-help" || *arg == "-h" {
-            print_help();
-            process::exit(0);
-        }
-
-        // Check for version flags
-        if *arg == "--version" || *arg == "-version" || *arg == "-V" {
-            print_version();
-            process::exit(0);
-        }
-
-        // Check for long-form flags (starting with --)
-        if arg.starts_with("--") && arg.len() > 2 {
-            let flag_str = &arg[2..];
-            match flag_str {
-                "number" => number = true,
-                "number-nonblank" => number_nonblank = true,
-                "show-ends" => show_ends = true,
-                "show-tabs" => show_tabs = true,
-                "show-nonprinting" => show_nonprinting = true,
-                "squeeze-blank" => squeeze_blank = true,
-                "show-all" => {
-                    show_ends = true;
-                    show_tabs = true;
-                    show_nonprinting = true;
-                }
-                _ => {
-                    eprintln!("cat-rs: unrecognized option '{}'", arg);
-                    eprintln!("Try 'cat-rs --help' for more information.");
-                    process::exit(2);
-                }
-            }
-        } else if arg.starts_with('-') && arg.len() > 1 {
-            // Parse short flags (starting with single -)
-            let flag_str = &arg[1..];
-
-            // Handle combined short flags (like -nE)
-            for c in flag_str.chars() {
-                match c {
-                    'n' => number = true,
-                    'b' => number_nonblank = true,
-                    'E' => show_ends = true,
-                    'T' => show_tabs = true,
-                    'v' => show_nonprinting = true,
-                    's' => squeeze_blank = true,
-                    'e' => {
-                        // -e is equivalent to -vE: show non-printing chars and $ at end
-                        show_nonprinting = true;
-                        show_ends = true;
-                    }
-                    't' => {
-                        // -t is equivalent to -vT: show non-printing chars and tabs as ^I
-                        show_nonprinting = true;
-                        show_tabs = true;
-                    }
-                    'A' => {
-                        show_ends = true;
-                        show_tabs = true;
-                        show_nonprinting = true;
-                    }
-                    // Unknown flag
-                    _ => {
-                        eprintln!("cat-rs: invalid option -- '{}'", c);
-                        eprintln!("Try 'cat-rs --help' for more information.");
-                        process::exit(2);
-                    }
-                }
-            }
-        } else {
-            // Not a flag (or "-" which represents stdin)
-            files.push(arg.clone());
-        }
-
-        i += 1;
-    }
-
-    Ok(Args {
-        number,
-        number_nonblank,
-        show_ends,
-        show_tabs,
-        show_nonprinting,
-        squeeze_blank,
-        files,
-    })
-}
-
-fn print_help() {
-    println!("Usage: cat-rs [OPTION]... [FILE]...");
-    println!("Concatenate FILE(s) to standard output.");
-    println!();
-    println!("Options:");
-    println!("  -n, --number          number all output lines");
-    println!("  -b, --number-nonblank number nonblank output lines");
-    println!("  -E, --show-ends       display $ at end of each line");
-    println!("  -T, --show-tabs       display TABs as ^I");
-    println!("  -v, --show-nonprinting use ^ and M- notation, except for LFD and TAB");
-    println!("  -e                   equivalent to -vE");
-    println!("  -t                   equivalent to -vT");
-    println!("  -s, --squeeze-blank   suppress repeated empty output lines");
-    println!("  -A, --show-all        equivalent to -vET");
-    println!("  -h, --help            display this help and exit");
-    println!("  -V, --version         output version information and exit");
-}
-
-fn print_version() {
-    println!("cat-rs v{}", env!("CARGO_PKG_VERSION"));
-    println!("A Rust implementation of the cat command");
-}
-
 fn main() {
-    let args = match parse_args() {
+    let args = match config::parse_args() {
         Ok(args) => args,
-        Err(e) => {
-            eprintln!("cat-rs: {}", e);
+        Err(ConfigError::Help(msg)) => {
+            println!("{}", msg);
+            process::exit(0);
+        }
+        Err(ConfigError::Version(msg)) => {
+            println!("{}", msg);
+            process::exit(0);
+        }
+        Err(ConfigError::InvalidArgument(msg)) => {
+            eprintln!("{}", msg);
             process::exit(2);
         }
     };
