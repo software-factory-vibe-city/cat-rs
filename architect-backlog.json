@@ -1,0 +1,64 @@
+{
+  "tasks": [
+    {
+      "id": "951aeee5-a532-4188-818e-a125dda8bd5f",
+      "title": "Refactor argument parsing and configuration into a dedicated module",
+      "description": "Extract the argument parsing logic and Args struct into a separate `config` module to separate concerns and improve testability. Currently, `parse_args()` is tightly coupled with `main.rs` and contains exit logic mixed with parsing. This refactoring should create a `config.rs` module that:\n1. Defines the Args struct and its validation logic\n2. Parses command-line arguments without side effects (no direct calls to `process::exit`)\n3. Returns a Result with proper error types\n4. Moves help/version printing to main.rs where orchestration belongs\n5. Keeps default behavior but allows better error handling flow",
+      "acceptanceCriteria": [
+        "All existing tests pass without modification",
+        "Args struct and parse_args function are moved to `src/config.rs`",
+        "main.rs imports and uses the config module",
+        "No `process::exit` calls remain in the parsing logic (only in main)",
+        "Exit codes remain the same for all edge cases"
+      ],
+      "status": "completed",
+      "createdAt": "2026-02-15T00:28:45.760Z",
+      "updatedAt": "2026-02-15T00:32:51.138Z"
+    },
+    {
+      "id": "454d8e2b-95c6-43bb-b24d-74baabd3f192",
+      "title": "Implement Strategy Pattern for file processing modes",
+      "description": "Separate the binary-safe and text-processing modes into distinct strategies to eliminate the complex branching logic in `process_file`. Currently, `process_file` checks all flags to decide between `io::copy` and line-by-line processing. This violates SRP and creates a leaky abstraction. Create:\n1. A `ProcessingStrategy` trait with a `process` method\n2. `BinaryStrategy` for flag-less mode (uses `io::copy`)\n3. `TextStrategy` for formatted output (line-by-line processing)\n4. A factory function that selects the appropriate strategy based on args\n5. Both strategies implement the same interface, removing the conditional logic from `process_file`",
+      "acceptanceCriteria": [
+        "All existing tests pass without modification",
+        "process_file function complexity is reduced (cyclomatic complexity decreases)",
+        "Binary processing still correctly handles binary data with null bytes",
+        "Text processing maintains all formatting features (numbering, show_ends, etc.)",
+        "Exit code handling is preserved"
+      ],
+      "status": "completed",
+      "createdAt": "2026-02-15T00:28:45.760Z",
+      "updatedAt": "2026-02-15T00:36:55.637Z"
+    },
+    {
+      "id": "00ed3ac2-bab4-4f3a-97ec-2a781252230d",
+      "title": "Consolidate duplicated output formatting logic",
+      "description": "Eliminate duplication between `output_with_options` and `output_with_options_byte_level`. Both functions contain nearly identical logic for line numbering, squeezing blanks, and applying show_ends transformations. Extract the common formatting logic into shared functions. The differences should be isolated to reading (String vs Vec<u8>) and the actual byte/string transformations. Create helper functions for:\n1. `should_squeeze_line` - determines if a line should be squeezed\n2. `format_line_number` - creates the line number prefix\n3. `apply_transformations` - applies show_ends and nonprinting transformations\nThis will make the behavior consistent between both code paths and reduce maintenance burden when fixing bugs.",
+      "acceptanceCriteria": [
+        "All existing tests pass without modification",
+        "Duplicated logic is extracted into shared helper functions",
+        "Both output paths produce identical results for the same input",
+        "Code coverage remains the same or improves"
+      ],
+      "status": "completed",
+      "createdAt": "2026-02-15T00:28:45.760Z",
+      "updatedAt": "2026-02-15T00:46:11.708Z"
+    },
+    {
+      "id": "b1b8bbe5-e339-4bad-a0ce-f3dc459adeb8",
+      "title": "Extract common test helpers into a shared module",
+      "description": "The test files contain significant duplication of helper functions (`get_binary_path`, `generate_unique_id`, `create_temp_file`, `create_temp_binary_file`). These are repeated across `cat_tests.rs`, `args_tests.rs`, and likely other test files. Create a `tests/common/mod.rs` module with these shared helpers to reduce duplication and ensure consistency. This is a classic DRY violation where changes to test infrastructure must be mirrored across multiple files. The shared helpers should be publicly accessible to all integration tests.",
+      "acceptanceCriteria": [
+        "All existing tests pass without modification",
+        "Common helper functions are moved to `tests/common/mod.rs`",
+        "All test files import and use the shared helpers",
+        "No duplicate helper function definitions remain across test files",
+        "Test execution time is not significantly affected"
+      ],
+      "status": "completed",
+      "createdAt": "2026-02-15T00:28:45.760Z",
+      "updatedAt": "2026-02-15T00:50:57.778Z"
+    }
+  ],
+  "iteration": 1
+}
