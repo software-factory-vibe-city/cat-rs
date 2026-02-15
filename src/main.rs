@@ -86,6 +86,16 @@ fn parse_args() -> Result<Args, String> {
                     'T' => show_tabs = true,
                     'v' => show_nonprinting = true,
                     's' => squeeze_blank = true,
+                    'e' => {
+                        // -e is equivalent to -vE: show non-printing chars and $ at end
+                        show_nonprinting = true;
+                        show_ends = true;
+                    }
+                    't' => {
+                        // -t is equivalent to -vT: show non-printing chars and tabs as ^I
+                        show_nonprinting = true;
+                        show_tabs = true;
+                    }
                     'A' => {
                         show_ends = true;
                         show_tabs = true;
@@ -128,6 +138,8 @@ fn print_help() {
     println!("  -E, --show-ends       display $ at end of each line");
     println!("  -T, --show-tabs       display TABs as ^I");
     println!("  -v, --show-nonprinting use ^ and M- notation, except for LFD and TAB");
+    println!("  -e                   equivalent to -vE");
+    println!("  -t                   equivalent to -vT");
     println!("  -s, --squeeze-blank   suppress repeated empty output lines");
     println!("  -A, --show-all        equivalent to -vET");
     println!("  -h, --help            display this help and exit");

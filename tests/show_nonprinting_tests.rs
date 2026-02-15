@@ -704,3 +704,310 @@ fn test_show_nonprinting_with_stdin() {
         "Should show control char with ^ from stdin"
     );
 }
+
+// Tests for -e flag (equivalent to -vE)
+
+#[test]
+fn test_show_ends_nonprinting_flag() {
+    let binary = get_binary_path();
+    // -e should be equivalent to -vE: show non-printing and $ at end
+    let test_content = "test\x01end\n";
+    let test_file = create_temp_binary_file("show_e_flag", test_content.as_bytes());
+
+    let output = Command::new(&binary)
+        .arg("-e")
+        .arg(&test_file)
+        .output()
+        .expect("Failed to execute cat-rs -e");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    // -e should show control char with ^ and $ at end
+    assert!(
+        stdout.contains("test^Aend$\n"),
+        "-e should show control char with ^ and $ at end, got: {}",
+        stdout
+    );
+
+    fs::remove_file(&test_file).ok();
+}
+
+#[test]
+fn test_show_ends_nonprinting_flag_with_tabs() {
+    let binary = get_binary_path();
+    // -e should NOT show tabs as ^I (that's -t's job)
+    let test_content = "col1\tcol2\n";
+    let test_file = create_temp_file("show_e_tabs", test_content);
+
+    let output = Command::new(&binary)
+        .arg("-e")
+        .arg(&test_file)
+        .output()
+        .expect("Failed to execute cat-rs -e");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    // -e should show $ at end but NOT convert tabs to ^I
+    // Tab should remain as actual tab (not ^I) with -e
+    assert!(
+        stdout.contains("col1\tcol2$\n"),
+        "-e should show $ at end but keep tabs as-is, got: {}",
+        stdout
+    );
+    assert!(
+        !stdout.contains("^I"),
+        "-e should NOT show tabs as ^I, got: {}",
+        stdout
+    );
+
+    fs::remove_file(&test_file).ok();
+}
+
+#[test]
+fn test_show_ends_nonprinting_equivalent_to_vE() {
+    let binary = get_binary_path();
+    // -e should produce same output as -vE
+    let test_content = "line1\nline2\x03\n";
+    let test_file1 = create_temp_binary_file("compare_e1", test_content.as_bytes());
+    let test_file2 = create_temp_binary_file("compare_e2", test_content.as_bytes());
+
+    let output_e = Command::new(&binary)
+        .arg("-e")
+        .arg(&test_file1)
+        .output()
+        .expect("Failed to execute cat-rs -e");
+
+    let output_vE = Command::new(&binary)
+        .arg("-vE")
+        .arg(&test_file2)
+        .output()
+        .expect("Failed to execute cat-rs -vE");
+
+    let stdout_e = String::from_utf8_lossy(&output_e.stdout);
+    let stdout_vE = String::from_utf8_lossy(&output_vE.stdout);
+
+    assert_eq!(
+        stdout_e, stdout_vE,
+        "-e should produce same output as -vE: -e='{}', -vE='{}'",
+        stdout_e, stdout_vE
+    );
+
+    fs::remove_file(&test_file1).ok();
+    fs::remove_file(&test_file2).ok();
+}
+
+#[test]
+fn test_show_ends_nonprinting_flag_with_stdin() {
+    let binary = get_binary_path();
+    let mut child = Command::new(&binary)
+        .arg("-e")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("Failed to spawn cat-rs");
+
+    let stdin = child.stdin.as_mut().expect("Failed to open stdin");
+    use std::io::Write;
+    stdin.write_all(b"test\x01end\n").ok();
+
+    let output = child.wait_with_output().expect("Failed to wait for child");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert!(
+        stdout.contains("test^Aend$\n"),
+        "-e should show control char with ^ and $ at end from stdin"
+    );
+}
+
+// Tests for -t flag (equivalent to -vT)
+
+#[test]
+fn test_show_tabs_nonprinting_flag() {
+    let binary = get_binary_path();
+    // -t should be equivalent to -vT: show non-printing and tabs as ^I
+    let test_content = "col1\tcol2\x03\n";
+    let test_file = create_temp_binary_file("show_t_flag", test_content.as_bytes());
+
+    let output = Command::new(&binary)
+        .arg("-t")
+        .arg(&test_file)
+        .output()
+        .expect("Failed to execute cat-rs -t");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    // -t should show tabs as ^I and control chars with ^
+    // Note: -E is NOT used, so no $ at end
+    assert!(
+        stdout.contains("col1^Icol2^C\n"),
+        "-t should show tabs as ^I and control chars with ^, got: {}",
+        stdout
+    );
+
+    fs::remove_file(&test_file).ok();
+}
+
+#[test]
+fn test_show_tabs_nonprinting_flag_no_dollar() {
+    let binary = get_binary_path();
+    // -t should NOT show $ at end (that's -e's job)
+    let test_content = "line1\nline2\n";
+    let test_file = create_temp_file("show_t_no_dollar", test_content);
+
+    let output = Command::new(&binary)
+        .arg("-t")
+        .arg(&test_file)
+        .output()
+        .expect("Failed to execute cat-rs -t");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    // -t should NOT show $ at end
+    assert!(
+        !stdout.contains("$"),
+        "-t should NOT show $ at end of lines, got: {}",
+        stdout
+    );
+
+    fs::remove_file(&test_file).ok();
+}
+
+#[test]
+fn test_show_tabs_nonprinting_equivalent_to_vT() {
+    let binary = get_binary_path();
+    // -t should produce same output as -vT
+    let test_content = "a\tb\x00c\n";
+    let test_file1 = create_temp_binary_file("compare_t1", test_content.as_bytes());
+    let test_file2 = create_temp_binary_file("compare_t2", test_content.as_bytes());
+
+    let output_t = Command::new(&binary)
+        .arg("-t")
+        .arg(&test_file1)
+        .output()
+        .expect("Failed to execute cat-rs -t");
+
+    let output_vT = Command::new(&binary)
+        .arg("-vT")
+        .arg(&test_file2)
+        .output()
+        .expect("Failed to execute cat-rs -vT");
+
+    let stdout_t = String::from_utf8_lossy(&output_t.stdout);
+    let stdout_vT = String::from_utf8_lossy(&output_vT.stdout);
+
+    assert_eq!(
+        stdout_t, stdout_vT,
+        "-t should produce same output as -vT: -t='{}', -vT='{}'",
+        stdout_t, stdout_vT
+    );
+
+    fs::remove_file(&test_file1).ok();
+    fs::remove_file(&test_file2).ok();
+}
+
+#[test]
+fn test_show_tabs_nonprinting_flag_with_stdin() {
+    let binary = get_binary_path();
+    let mut child = Command::new(&binary)
+        .arg("-t")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("Failed to spawn cat-rs");
+
+    let stdin = child.stdin.as_mut().expect("Failed to open stdin");
+    use std::io::Write;
+    stdin.write_all(b"col1\tcol2\n").ok();
+
+    let output = child.wait_with_output().expect("Failed to wait for child");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert!(
+        stdout.contains("col1^Icol2\n"),
+        "-t should show tab as ^I from stdin"
+    );
+}
+
+// Tests for combining composite flags with other flags
+
+#[test]
+fn test_e_flag_combined_with_number() {
+    let binary = get_binary_path();
+    let test_content = "test\x01end\n";
+    let test_file = create_temp_binary_file("e_number", test_content.as_bytes());
+
+    let output = Command::new(&binary)
+        .arg("-en")
+        .arg(&test_file)
+        .output()
+        .expect("Failed to execute cat-rs -en");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    // -en should number lines AND show control chars with ^ and $ at end
+    assert!(
+        stdout.contains("1\ttest^Aend$\n"),
+        "-en should number lines and show control chars with $, got: {}",
+        stdout
+    );
+
+    fs::remove_file(&test_file).ok();
+}
+
+#[test]
+fn test_t_flag_combined_with_squeeze() {
+    let binary = get_binary_path();
+    let test_content = "a\tb\n\n\nc\t\n";
+    let test_file = create_temp_file("t_squeeze", test_content);
+
+    let output = Command::new(&binary)
+        .arg("-ts")
+        .arg(&test_file)
+        .output()
+        .expect("Failed to execute cat-rs -ts");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    // -ts should squeeze blank lines AND show tabs as ^I and control chars with ^
+    // Multiple blank lines should be squeezed to one
+    assert!(
+        stdout.contains("a^Ib\n"),
+        "Should show tabs as ^I, got: {}",
+        stdout
+    );
+
+    fs::remove_file(&test_file).ok();
+}
+
+#[test]
+fn test_A_flag_equivalent_to_vET() {
+    let binary = get_binary_path();
+    // -A should still work correctly (equivalent to -vET)
+    let test_content = "a\tb\x00c\n";
+    let test_file1 = create_temp_binary_file("compare_A1", test_content.as_bytes());
+    let test_file2 = create_temp_binary_file("compare_A2", test_content.as_bytes());
+
+    let output_A = Command::new(&binary)
+        .arg("-A")
+        .arg(&test_file1)
+        .output()
+        .expect("Failed to execute cat-rs -A");
+
+    let output_vET = Command::new(&binary)
+        .arg("-vET")
+        .arg(&test_file2)
+        .output()
+        .expect("Failed to execute cat-rs -vET");
+
+    let stdout_A = String::from_utf8_lossy(&output_A.stdout);
+    let stdout_vET = String::from_utf8_lossy(&output_vET.stdout);
+
+    assert_eq!(
+        stdout_A, stdout_vET,
+        "-A should produce same output as -vET: -A='{}', -vET='{}'",
+        stdout_A, stdout_vET
+    );
+
+    fs::remove_file(&test_file1).ok();
+    fs::remove_file(&test_file2).ok();
+}
