@@ -302,6 +302,8 @@ fn process_byte_with_flags(byte: u8, args: &Args) -> String {
 
 /// Output content from reader with line numbering and other options
 /// Uses byte-level processing to support -v flag with binary data
+/// When show_nonprinting is enabled, uses byte-level processing to handle binary data correctly
+/// Otherwise, uses line-based processing for efficiency
 fn output_with_options<R: BufRead>(
     reader: &mut R,
     args: &Args,
