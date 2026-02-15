@@ -2,8 +2,73 @@ mod config;
 
 use config::{Args, ConfigError};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process;
+
+// ============================================================================
+// Strategy Pattern Implementation
+// ============================================================================
+
+/// Enum representing different processing strategies
+/// This implements the Strategy pattern without requiring dynamic dispatch
+enum ProcessingStrategy {
+    /// BinaryStrategy processes files without any formatting options
+    /// Uses io::copy for efficient binary-safe copying
+    Binary,
+    /// TextStrategy processes files with formatting options (line numbering, etc.)
+    /// Uses line-by-line processing to support all formatting flags
+    Text,
+}
+
+impl ProcessingStrategy {
+    /// Process the content from the given reader and write to the writer
+    fn process<R: Read>(
+        &self,
+        reader: &mut R,
+        args: &Args,
+        writer: &mut dyn Write,
+    ) -> Result<(), io::Error> {
+        match self {
+            ProcessingStrategy::Binary => {
+                // Use io::copy for efficient binary-safe copying
+                io::copy(reader, writer)?;
+                Ok(())
+            }
+            ProcessingStrategy::Text => {
+                // Wrap the reader in a BufReader for line-by-line processing
+                let mut buf_reader = BufReader::new(reader);
+
+                // If show_nonprinting is enabled, use byte-level processing for binary safety
+                if args.show_nonprinting {
+                    output_with_options_byte_level(&mut buf_reader, args, writer)
+                } else {
+                    output_with_options(&mut buf_reader, args, writer)
+                }
+            }
+        }
+    }
+}
+
+/// Factory function that creates the appropriate strategy based on command-line args
+/// Returns BinaryStrategy when no formatting options are enabled
+/// Returns TextStrategy when any formatting option is enabled
+fn create_strategy(args: &Args) -> ProcessingStrategy {
+    if args.number
+        || args.number_nonblank
+        || args.show_ends
+        || args.show_tabs
+        || args.squeeze_blank
+        || args.show_nonprinting
+    {
+        ProcessingStrategy::Text
+    } else {
+        ProcessingStrategy::Binary
+    }
+}
+
+// ============================================================================
+// Main Application Code
+// ============================================================================
 
 fn main() {
     let args = match config::parse_args() {
@@ -44,65 +109,42 @@ fn main() {
     process::exit(exit_code);
 }
 
-/// Process a single file and write to the output
+/// Process a single file and write to the output using the appropriate strategy
 fn process_file(
     path: &str,
     args: &Args,
     writer: &mut dyn Write,
     exit_code: &mut i32,
 ) -> Result<(), io::Error> {
-    // Use simple stream copy when no line options are enabled
-    // This preserves binary data correctly
-    if !args.number
-        && !args.number_nonblank
-        && !args.show_ends
-        && !args.show_tabs
-        && !args.squeeze_blank
-        && !args.show_nonprinting
-    {
-        // Use original io::copy for binary safety
-        if path == "-" {
-            // Read from stdin
-            let stdin = io::stdin();
-            let mut reader = stdin.lock();
-            io::copy(&mut reader, writer)?;
-        } else {
-            // Try to open as a file
-            match File::open(path) {
-                Ok(mut file) => {
-                    io::copy(&mut file, writer)?;
-                }
-                Err(e) => {
+    // Select the appropriate processing strategy based on flags
+    let strategy = create_strategy(args);
+
+    if path == "-" {
+        // Read from stdin
+        let stdin = io::stdin();
+        let mut reader = stdin.lock();
+        strategy.process(&mut reader, args, writer)?;
+    } else {
+        // Try to open as a file
+        match File::open(path) {
+            Ok(mut file) => {
+                if let Err(e) = strategy.process(&mut file, args, writer) {
                     eprintln!("cat-rs: {}: {}", path, e);
                     *exit_code = 1;
-                    return Ok(());
                 }
             }
-        }
-    } else {
-        // Use line-by-line processing for numbered output
-        if path == "-" {
-            let stdin = io::stdin();
-            let mut reader = stdin.lock();
-            output_with_options(&mut reader, args, writer)?;
-        } else {
-            match File::open(path) {
-                Ok(file) => {
-                    let mut reader = BufReader::new(file);
-                    if let Err(e) = output_with_options(&mut reader, args, writer) {
-                        eprintln!("cat-rs: {}: {}", path, e);
-                        *exit_code = 1;
-                    }
-                }
-                Err(e) => {
-                    eprintln!("cat-rs: {}: {}", path, e);
-                    *exit_code = 1;
-                }
+            Err(e) => {
+                eprintln!("cat-rs: {}: {}", path, e);
+                *exit_code = 1;
             }
         }
     }
     Ok(())
 }
+
+// ============================================================================
+// Helper Functions for TextStrategy
+// ============================================================================
 
 /// Convert a byte to its caret notation representation for -v flag
 /// Does NOT convert TAB (0x09) and LF (0x0a) - those are handled by -T
@@ -163,21 +205,12 @@ fn process_byte_with_flags(byte: u8, args: &Args) -> String {
 }
 
 /// Output content from reader with line numbering and other options
-/// Uses byte-level processing to support -v flag with binary data
-/// When show_nonprinting is enabled, uses byte-level processing to handle binary data correctly
-/// Otherwise, uses line-based processing for efficiency
+/// Uses line-based processing for efficiency (when show_nonprinting is not enabled)
 fn output_with_options<R: BufRead>(
     reader: &mut R,
     args: &Args,
     writer: &mut dyn Write,
 ) -> io::Result<()> {
-    // If we need to handle non-printing characters (-v flag), use byte-level processing
-    // to properly handle binary data
-    if args.show_nonprinting {
-        return output_with_options_byte_level(reader, args, writer);
-    }
-
-    // For other cases, use line-based processing (original behavior)
     let mut line = String::new();
     let mut line_number: u32 = 0;
     let mut prev_blank = false;
