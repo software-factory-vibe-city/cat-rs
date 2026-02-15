@@ -10,3 +10,7 @@ name = "cat-rs"
 path = "src/main.rs"
 
 [dependencies]
+
+[dev-dependencies]
+assert_cmd = "2"
+tempfile = "3"

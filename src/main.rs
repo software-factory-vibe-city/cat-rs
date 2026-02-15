@@ -370,6 +370,12 @@ fn output_with_options<R: BufRead>(
                         final_line.push_str(&process_byte_with_flags(byte, args));
                     }
 
+                    // Handle -E: add $ at end of final line if it doesn't end with newline
+                    if args.show_ends && !line_to_print.is_empty() && !line_to_print.ends_with('\n')
+                    {
+                        final_line.push('$');
+                    }
+
                     writer.write_all(final_line.as_bytes())?;
                 }
 
@@ -508,6 +514,11 @@ fn output_with_options_byte_level<R: BufRead>(
                     final_line.push(b'$');
                 }
                 final_line.extend(process_byte_with_flags(b, args).into_bytes());
+            }
+
+            // Handle -E: add $ at end of final line if it doesn't end with newline
+            if args.show_ends && !line_output.is_empty() && *line_output.last().unwrap() != b'\n' {
+                final_line.push(b'$');
             }
 
             writer.write_all(&final_line)?;
