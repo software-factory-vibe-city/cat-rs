@@ -146,6 +146,127 @@ fn process_file(
 // Helper Functions for TextStrategy
 // ============================================================================
 
+/// Determines if a line should be squeezed (removed due to consecutive blank lines)
+/// Works with string-based lines
+fn should_squeeze_line_str(is_blank: bool, prev_blank: bool, squeeze_blank: bool) -> bool {
+    squeeze_blank && is_blank && prev_blank
+}
+
+/// Determines if a line should be squeezed (removed due to consecutive blank lines)
+/// Works with byte-based lines (Vec<u8>)
+fn should_squeeze_line_bytes(is_blank: bool, prev_blank: bool, squeeze_blank: bool) -> bool {
+    squeeze_blank && is_blank && prev_blank
+}
+
+/// Checks if a line is blank (contains only whitespace or is empty)
+fn is_blank_str(line: &str) -> bool {
+    line.trim().is_empty()
+}
+
+/// Checks if a line is blank (contains only newlines, carriage returns, or is empty)
+fn is_blank_bytes(line: &[u8]) -> bool {
+    line.iter().all(|&b| b == b'\n' || b == b'\r')
+}
+
+/// Determines whether to number a line based on args
+/// Returns true if the line should be numbered
+fn should_number_line(is_blank: bool, args: &Args) -> bool {
+    if args.number_nonblank {
+        !is_blank
+    } else {
+        args.number
+    }
+}
+
+/// Creates the line number prefix and combines it with the line content
+/// Returns String for text processing
+fn format_line_number_str(line_number: u32, line: &str, is_blank: bool, args: &Args) -> String {
+    if args.number_nonblank {
+        if is_blank {
+            line.to_string()
+        } else {
+            format!("{:6}\t{}", line_number, line)
+        }
+    } else if args.number {
+        format!("{:6}\t{}", line_number, line)
+    } else {
+        line.to_string()
+    }
+}
+
+/// Creates the line number prefix and combines it with the line content
+/// Returns Vec<u8> for byte-level processing
+fn format_line_number_bytes(line_number: u32, line: &[u8], is_blank: bool, args: &Args) -> Vec<u8> {
+    if args.number_nonblank {
+        if is_blank {
+            line.to_vec()
+        } else {
+            let prefix = format!("{:6}\t", line_number);
+            prefix
+                .into_bytes()
+                .into_iter()
+                .chain(line.iter().copied())
+                .collect()
+        }
+    } else if args.number {
+        let prefix = format!("{:6}\t", line_number);
+        prefix
+            .into_bytes()
+            .into_iter()
+            .chain(line.iter().copied())
+            .collect()
+    } else {
+        line.to_vec()
+    }
+}
+
+/// Applies show_ends ($) and nonprinting character transformations
+/// Works with String input (for text processing path)
+fn apply_transformations_str(line: &str, args: &Args) -> String {
+    let mut final_line = String::new();
+    let line_bytes = line.as_bytes();
+
+    for &byte in line_bytes {
+        // Handle -E: add $ before each newline
+        if args.show_ends && byte == b'\n' {
+            final_line.push('$');
+        }
+
+        // Process the byte with -v and -T flags
+        final_line.push_str(&process_byte_with_flags(byte, args));
+    }
+
+    // Handle -E: add $ at end of final line if it doesn't end with newline
+    if args.show_ends && !line.is_empty() && !line.ends_with('\n') {
+        final_line.push('$');
+    }
+
+    final_line
+}
+
+/// Applies show_ends ($) and nonprinting character transformations
+/// Works with Vec<u8> input (for byte-level processing path)
+fn apply_transformations_bytes(line: &[u8], args: &Args) -> Vec<u8> {
+    let mut final_line = Vec::new();
+
+    for &b in line {
+        // Handle -E: add $ before each newline
+        if args.show_ends && b == b'\n' {
+            final_line.push(b'$');
+        }
+
+        // Process the byte with -v and -T flags
+        final_line.extend(process_byte_with_flags(b, args).into_bytes());
+    }
+
+    // Handle -E: add $ at end of final line if it doesn't end with newline
+    if args.show_ends && !line.is_empty() && *line.last().unwrap() != b'\n' {
+        final_line.push(b'$');
+    }
+
+    final_line
+}
+
 /// Convert a byte to its caret notation representation for -v flag
 /// Does NOT convert TAB (0x09) and LF (0x0a) - those are handled by -T
 fn byte_to_caret_notation(byte: u8) -> String {
@@ -220,58 +341,21 @@ fn output_with_options<R: BufRead>(
         match reader.read_line(&mut line) {
             Ok(0) => break, // EOF
             Ok(_) => {
-                let is_blank = line.trim().is_empty();
-                let should_squeeze = args.squeeze_blank && is_blank && prev_blank;
+                let is_blank = is_blank_str(&line);
+                let should_squeeze =
+                    should_squeeze_line_str(is_blank, prev_blank, args.squeeze_blank);
 
                 if !should_squeeze {
-                    // Determine line number based on flags
-                    // When number_nonblank (-b) is set, only count non-blank lines
-                    // When number (-n) is set, count all lines
-                    // When both are set, number_nonblank takes precedence
-                    let should_number = if args.number_nonblank {
-                        !is_blank
-                    } else {
-                        args.number
-                    };
+                    let should_number = should_number_line(is_blank, args);
 
                     if should_number {
                         line_number += 1;
                     }
 
-                    let line_to_print = if args.number_nonblank {
-                        if is_blank {
-                            line.clone()
-                        } else {
-                            format!("{:6}\t{}", line_number, line)
-                        }
-                    } else if args.number {
-                        format!("{:6}\t{}", line_number, line)
-                    } else {
-                        line.clone()
-                    };
+                    let line_to_print = format_line_number_str(line_number, &line, is_blank, args);
 
                     // Apply transformations byte-by-byte for proper -v support
-                    let mut final_line = String::new();
-
-                    // If show_ends is set, we need to add $ before each newline
-                    // We process this specially since we need to handle the newline itself
-                    let line_bytes = line_to_print.as_bytes();
-
-                    for &byte in line_bytes {
-                        // Handle -E: add $ before each newline
-                        if args.show_ends && byte == b'\n' {
-                            final_line.push('$');
-                        }
-
-                        // Process the byte with -v and -T flags
-                        final_line.push_str(&process_byte_with_flags(byte, args));
-                    }
-
-                    // Handle -E: add $ at end of final line if it doesn't end with newline
-                    if args.show_ends && !line_to_print.is_empty() && !line_to_print.ends_with('\n')
-                    {
-                        final_line.push('$');
-                    }
+                    let final_line = apply_transformations_str(&line_to_print, args);
 
                     writer.write_all(final_line.as_bytes())?;
                 }
@@ -308,55 +392,22 @@ fn output_with_options_byte_level<R: BufRead>(
 
             // Process line by line (on newline)
             if byte == b'\n' {
-                let is_blank = line.iter().all(|&b| b == b'\n' || b == b'\r');
-                let should_squeeze = args.squeeze_blank && is_blank && prev_blank;
+                let is_blank = is_blank_bytes(&line);
+                let should_squeeze =
+                    should_squeeze_line_bytes(is_blank, prev_blank, args.squeeze_blank);
 
                 if !should_squeeze {
-                    // Determine line number
-                    let should_number = if args.number_nonblank {
-                        !is_blank
-                    } else {
-                        args.number
-                    };
+                    let should_number = should_number_line(is_blank, args);
 
                     if should_number {
                         line_number += 1;
                     }
 
-                    // Build output for this line
-                    let line_output = if args.number_nonblank {
-                        if is_blank {
-                            line.clone()
-                        } else {
-                            let prefix = format!("{:6}\t", line_number);
-                            prefix
-                                .into_bytes()
-                                .into_iter()
-                                .chain(line.clone())
-                                .collect()
-                        }
-                    } else if args.number {
-                        let prefix = format!("{:6}\t", line_number);
-                        prefix
-                            .into_bytes()
-                            .into_iter()
-                            .chain(line.clone())
-                            .collect()
-                    } else {
-                        line.clone()
-                    };
+                    // Build output for this line using helper
+                    let line_output = format_line_number_bytes(line_number, &line, is_blank, args);
 
-                    // Apply transformations
-                    let mut final_line = Vec::new();
-                    for &b in &line_output {
-                        // Handle -E: add $ before each newline
-                        if args.show_ends && b == b'\n' {
-                            final_line.push(b'$');
-                        }
-
-                        // Process the byte with -v and -T flags
-                        final_line.extend(process_byte_with_flags(b, args).into_bytes());
-                    }
+                    // Apply transformations using helper
+                    let final_line = apply_transformations_bytes(&line_output, args);
 
                     writer.write_all(&final_line)?;
                 }
@@ -369,54 +420,20 @@ fn output_with_options_byte_level<R: BufRead>(
 
     // Handle any remaining data without newline at end of file
     if !line.is_empty() {
-        let is_blank = line.iter().all(|&b| b == b'\n' || b == b'\r');
-        let should_squeeze = args.squeeze_blank && is_blank && prev_blank;
+        let is_blank = is_blank_bytes(&line);
+        let should_squeeze = should_squeeze_line_bytes(is_blank, prev_blank, args.squeeze_blank);
 
         if !should_squeeze {
-            let should_number = if args.number_nonblank {
-                !is_blank
-            } else {
-                args.number
-            };
+            let should_number = should_number_line(is_blank, args);
 
             if should_number {
                 line_number += 1;
             }
 
-            let line_output = if args.number_nonblank {
-                if is_blank {
-                    line.clone()
-                } else {
-                    let prefix = format!("{:6}\t", line_number);
-                    prefix
-                        .into_bytes()
-                        .into_iter()
-                        .chain(line.clone())
-                        .collect()
-                }
-            } else if args.number {
-                let prefix = format!("{:6}\t", line_number);
-                prefix
-                    .into_bytes()
-                    .into_iter()
-                    .chain(line.clone())
-                    .collect()
-            } else {
-                line.clone()
-            };
+            let line_output = format_line_number_bytes(line_number, &line, is_blank, args);
 
-            let mut final_line = Vec::new();
-            for &b in &line_output {
-                if args.show_ends && b == b'\n' {
-                    final_line.push(b'$');
-                }
-                final_line.extend(process_byte_with_flags(b, args).into_bytes());
-            }
-
-            // Handle -E: add $ at end of final line if it doesn't end with newline
-            if args.show_ends && !line_output.is_empty() && *line_output.last().unwrap() != b'\n' {
-                final_line.push(b'$');
-            }
+            // Apply transformations using helper
+            let final_line = apply_transformations_bytes(&line_output, args);
 
             writer.write_all(&final_line)?;
         }
